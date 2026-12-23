@@ -1,7 +1,7 @@
-
 import { useState, useEffect } from "react";
-import { formatTime12 } from "../utils/time";
 import TimeInput from "../Components/TimeInput";
+import { apiRequest } from "../api";
+import { todayStr } from "../utils/time";
 import {
   Search,
   Plus,
@@ -12,29 +12,52 @@ import {
   X
 } from "lucide-react";
 
+const blankForm = () => ({
+  name: "",
+  dosage: "",
+  frequency: "Once daily",
+  time: "09:00",
+  date: todayStr()
+});
+
+// Server record -> the shape this page uses
+const fromServer = (m) => ({
+  id: m._id,
+  name: m.medicineName,
+  dosage: m.dosage,
+  frequency: m.frequency || "Once daily",
+  time: m.time,
+  date: m.date.slice(0, 10)
+});
+
 function Medicines({ addMedicineRequest = 0 }) {
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [medicines, setMedicines] = useState([]);
+  const [formData, setFormData] = useState(blankForm());
+  const [error, setError] = useState("");
 
-  const [medicines, setMedicines] = useState(() => {
+  // Keeps Dashboard, Tracker and Reports working until they are connected too
+  const saveLocalCopy = (list) => {
+    localStorage.setItem("medicines", JSON.stringify(list));
+  };
+
+  const loadMedicines = async () => {
     try {
-      return JSON.parse(localStorage.getItem("medicines")) || [];
-    } catch {
-      return [];
+      const data = await apiRequest("/medicines");
+      const list = data.map(fromServer);
+      setMedicines(list);
+      saveLocalCopy(list);
+      setError("");
+    } catch (err) {
+      setError(err.message);
     }
-  });
-
-  const [formData, setFormData] = useState({
-    name: "",
-    dosage: "",
-    frequency: "Once daily",
-    time: ""
-  });
+  };
 
   useEffect(() => {
-    localStorage.setItem("medicines", JSON.stringify(medicines));
-  }, [medicines]);
+    loadMedicines();
+  }, []);
 
   const filteredMedicines = medicines.filter((medicine) =>
     medicine.name.toLowerCase().includes(search.toLowerCase())
@@ -49,12 +72,7 @@ function Medicines({ addMedicineRequest = 0 }) {
 
   const openAddForm = () => {
     setEditingId(null);
-    setFormData({
-      name: "",
-      dosage: "",
-      frequency: "Once daily",
-      time: ""
-    });
+    setFormData(blankForm());
     setShowForm(true);
   };
 
@@ -70,7 +88,8 @@ function Medicines({ addMedicineRequest = 0 }) {
       name: medicine.name,
       dosage: medicine.dosage,
       frequency: medicine.frequency,
-      time: medicine.time
+      time: medicine.time,
+      date: medicine.date
     });
     setShowForm(true);
   };
@@ -78,43 +97,41 @@ function Medicines({ addMedicineRequest = 0 }) {
   const closeForm = () => {
     setShowForm(false);
     setEditingId(null);
-    setFormData({
-      name: "",
-      dosage: "",
-      frequency: "Once daily",
-      time: ""
-    });
+    setFormData(blankForm());
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (editingId !== null) {
-      setMedicines((previous) =>
-        previous.map((medicine) =>
-          medicine.id === editingId
-            ? { ...medicine, ...formData }
-            : medicine
-        )
-      );
-    } else {
-      setMedicines((previous) => [
-        ...previous,
-        {
-          id: Date.now(),
-          ...formData
-        }
-      ]);
-    }
+    const body = {
+      medicineName: formData.name.trim(),
+      dosage: formData.dosage.trim(),
+      frequency: formData.frequency,
+      time: formData.time,
+      date: formData.date
+    };
 
-    closeForm();
+    try {
+      if (editingId !== null) {
+        await apiRequest(`/medicines/${editingId}`, { method: "PUT", body });
+      } else {
+        await apiRequest("/medicines", { method: "POST", body });
+      }
+      closeForm();
+      await loadMedicines();
+    } catch (err) {
+      alert(err.message);
+    }
   };
 
-  const handleDelete = (id) => {
-    if (window.confirm("Are you sure you want to delete this medicine?")) {
-      setMedicines((previous) =>
-        previous.filter((medicine) => medicine.id !== id)
-      );
+  const handleDelete = async (id) => {
+    if (!window.confirm("Are you sure you want to delete this medicine?")) return;
+
+    try {
+      await apiRequest(`/medicines/${id}`, { method: "DELETE" });
+      await loadMedicines();
+    } catch (err) {
+      alert(err.message);
     }
   };
 
@@ -136,6 +153,8 @@ function Medicines({ addMedicineRequest = 0 }) {
           Add Medicine
         </button>
       </div>
+
+      {error && <p className="error">{error}</p>}
 
       <div className="medicines-list">
         <div className="medicines-list-header">
@@ -203,9 +222,7 @@ function Medicines({ addMedicineRequest = 0 }) {
           <div className="medicine-modal">
             <div className="modal-header">
               <div>
-                <h2>
-                  {editingId !== null ? "Edit Medicine" : "Add Medicine"}
-                </h2>
+                <h2>{editingId !== null ? "Edit Medicine" : "Add Medicine"}</h2>
                 <p>Enter your medicine details below.</p>
               </div>
 
@@ -256,9 +273,9 @@ function Medicines({ addMedicineRequest = 0 }) {
               <div className="modal-field">
                 <label>Reminder Time</label>
                 <TimeInput
-  value={formData.time}
-  onChange={(time) => setFormData({ ...formData, time })}
-/>
+                  value={formData.time}
+                  onChange={(time) => setFormData({ ...formData, time })}
+                />
               </div>
 
               <div className="modal-actions">
